@@ -1,0 +1,11 @@
+{
+  "name": "agentui-forge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Structure-first UI designer that exports concise, AI-ready prompts.",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs"
+  }
+}
