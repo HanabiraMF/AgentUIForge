@@ -1068,6 +1068,39 @@ input, textarea, select { outline: none; }
 .wf-layout.direction-row > .wf-node.wf-type-table,
 .wf-layout.direction-row > .wf-node.wf-type-chart { flex: 1 1 200px; }
 .wf-page-root { width: 100%; }
+.wf-page-inner.absolute-layout {
+  position: relative;
+  overflow: visible;
+  background-image: radial-gradient(circle at 1px 1px, rgba(77, 92, 62, .1) 1px, transparent 0);
+  background-size: 16px 16px;
+  border-radius: 12px;
+}
+.wf-absolute-child { z-index: 1; }
+.wf-absolute-child.selected { z-index: 8; }
+.abs-move-handle {
+  position: absolute;
+  left: -11px;
+  top: -11px;
+  z-index: 46;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #33402a;
+  border-radius: 5px;
+  background: var(--ink);
+  color: var(--accent);
+  box-shadow: 0 2px 7px rgba(18, 26, 13, .2);
+  cursor: grab;
+  opacity: 0;
+  transform: scale(.9);
+  transition: opacity .12s, transform .12s;
+}
+.abs-move-handle .icon { width: 11px; height: 11px; }
+.wf-absolute-child:hover > .abs-move-handle,
+.wf-absolute-child.selected > .abs-move-handle { opacity: 1; transform: scale(1); }
+.abs-move-handle:active { cursor: grabbing; }
+body.is-moving-absolute, body.is-moving-absolute * { cursor: grabbing !important; user-select: none !important; }
 .wf-instance-body { pointer-events: none; }
 .wf-drawer-body { padding: 13px; }
 
@@ -1521,7 +1554,7 @@ input, textarea, select { outline: none; }
 }
 .wf-table td { height: 33px; padding: 0 10px; border-bottom: 1px solid #f0f2eb; color: #90998a; }
 .wf-table tr:last-child td { border-bottom: 0; }
-.wf-table .cell-line { height: 5px; border-radius: 3px; background: #e4e9dd; width: 68%; }
+.wf-table .cell-line { height: 5px; border-radius: 3px; background: #dfe5d7; width: 68%; }
 .wf-table th:first-child .cell-line { width: 45%; background: #dfe5d7; }
 
 /* list */
@@ -1658,6 +1691,7 @@ input, textarea, select { outline: none; }
 .preview-mode .wf-instance-tag,
 .preview-mode .wf-empty-slot { display: none !important; }
 .preview-mode .wf-instance { border-color: transparent; background: transparent; padding: 0; }
+.preview-mode .wf-page-inner.absolute-layout { background-image: none; }
 .preview-mode .wf-node,
 .preview-mode .wf-static-node { transition: none; }
 
@@ -2148,6 +2182,40 @@ select.field-control {
 .modal-footer .footer-note { font-size: 9.5px; color: var(--faint); display: flex; align-items: center; gap: 5px; }
 .modal-footer .footer-note .icon { width: 12px; height: 12px; color: var(--accent-deep); }
 
+.layout-mode-options { display: flex; flex-direction: column; gap: 7px; }
+.layout-mode-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-solid);
+  text-align: left;
+  transition: border-color .14s, background .14s, box-shadow .14s;
+}
+.layout-mode-card:hover { border-color: #c2cfb0; background: #fcfdf8; }
+.layout-mode-card.active { border-color: #aac681; background: #f9fcef; box-shadow: 0 0 0 3px rgba(157, 207, 60, .1); }
+.lm-icon {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #e1e6d9;
+  border-radius: 7px;
+  background: var(--panel-soft);
+  color: #7c886f;
+}
+.layout-mode-card.active .lm-icon { border-color: #ccdcb3; background: rgba(206, 242, 105, .25); color: #4e6b22; }
+.lm-icon .icon { width: 15px; height: 15px; }
+.lm-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.lm-copy strong { font-size: 11.5px; font-weight: 620; color: var(--ink-soft); }
+.lm-copy em { font-style: normal; font-size: 9.5px; line-height: 1.5; color: var(--faint); }
+.lm-check { width: 17px; height: 17px; flex: 0 0 17px; display: grid; place-items: center; border-radius: 50%; border: 1px solid #d8dfcf; background: #fff; color: transparent; }
+.lm-check .icon { width: 10px; height: 10px; }
+.layout-mode-card.active .lm-check { border-color: #8bab58; background: #e6f3cc; color: #4f6b24; }
 .modal-field { margin-bottom: 14px; }
 .modal-field > label { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; color: #707a67; font-size: 10px; font-weight: 580; }
 .modal-field .field-control { height: 35px; font-size: 11.5px; }

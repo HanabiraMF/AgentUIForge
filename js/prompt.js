@@ -1,7 +1,8 @@
-/* AgentUI Forge — concise AI prompt export */
+/* AgentUI Forge — concise structure-only AI prompt export */
 (function () {
   'use strict';
 
+  // Chinese labels are kept for the editor UI.
   const TYPE_LABELS = {
     page: '页面', frame: '容器', section: '区块', card: '卡片', grid: '网格',
     scroll: '滚动区', custom: '自定义容器', list: '列表', divider: '分隔线',
@@ -15,13 +16,22 @@
     drawer: '抽屉', toast: '提示条', empty: '空状态', loading: '加载中', skeleton: '骨架屏'
   };
 
-  const INPUT_TYPE_LABELS = {
-    text: '单行文本', email: '邮箱', password: '密码', number: '数字', tel: '电话', url: '网址'
+  // The exported prompt is English-only (except user-authored names/content/descriptions).
+  const EN_TYPES = {
+    page: 'Page', frame: 'Container', section: 'Section', card: 'Card', grid: 'Grid',
+    scroll: 'Scroll Area', custom: 'Custom Container', list: 'List', divider: 'Divider',
+    heading: 'Heading', text: 'Text', paragraph: 'Paragraph', quote: 'Quote', button: 'Button',
+    link: 'Link', image: 'Image', icon: 'Icon', avatar: 'Avatar', badge: 'Badge', tag: 'Tag',
+    code: 'Code', input: 'Input', textarea: 'Textarea', select: 'Select', checkbox: 'Checkbox',
+    radio: 'Radio Group', switch: 'Switch', slider: 'Slider', date: 'Date Picker',
+    upload: 'File Upload', search: 'Search', table: 'Table', listitem: 'List Item', tabs: 'Tabs',
+    breadcrumb: 'Breadcrumb', pagination: 'Pagination', stat: 'Stat', progress: 'Progress',
+    chart: 'Chart', steps: 'Steps', accordion: 'Accordion', dialog: 'Dialog', drawer: 'Drawer',
+    toast: 'Toast', empty: 'Empty State', loading: 'Loading', skeleton: 'Skeleton'
   };
-  const CHART_TYPE_LABELS = { bar: '柱状图', line: '折线图', area: '面积图' };
-  const ICON_LABELS = {
-    star: '星标', search: '搜索', settings: '设置', user: '用户', home: '首页',
-    bell: '通知', heart: '收藏', plus: '新增', check: '完成', arrow: '箭头'
+
+  const INPUT_TYPE_LABELS = {
+    text: 'text', email: 'email', password: 'password', number: 'number', tel: 'tel', url: 'url'
   };
 
   const clean = (value) => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
@@ -39,9 +49,12 @@
     return TYPE_LABELS[node.type] || node.type;
   }
 
-  function isContainer(node) {
-    const containers = new Set(['page', 'frame', 'section', 'card', 'grid', 'scroll', 'custom', 'list', 'dialog', 'drawer']);
-    return !!(node && containers.has(node.type));
+  function enType(node) {
+    if (!node) return 'Unknown';
+    if (node.type === 'frame') {
+      return (node.props && node.props.direction === 'row') ? 'Horizontal Container' : 'Container';
+    }
+    return EN_TYPES[node.type] || node.type;
   }
 
   function getTemplate(project, id) {
@@ -50,10 +63,10 @@
 
   function instanceTemplateName(project, node) {
     const tpl = getTemplate(project, node.props && node.props.templateId);
-    return tpl ? tpl.name : '未知模板';
+    return tpl ? tpl.name : 'Unknown Template';
   }
 
-  /** Depth-first discovery of templates used by the pages (and their deps). */
+  /** Depth-first discovery of templates used by pages and their dependencies. */
   function collectUsedTemplates(project) {
     const templates = project.templates || [];
     const byId = new Map(templates.map((t) => [t.id, t]));
@@ -77,7 +90,6 @@
       const tpl = queue.shift();
       scanNode(tpl.root);
     }
-    // Keep discovery order; avoid orphaned templates.
     return templates.filter((t) => needed.has(t.id));
   }
 
@@ -97,11 +109,15 @@
     const p = node.props || {};
     let primary = '';
     const attrs = [];
+    const push = (key, value) => {
+      const text = clean(value);
+      if (text) attrs.push(`${key}=${text}`);
+    };
 
     switch (node.type) {
       case 'heading':
         primary = clean(p.content);
-        if (p.level) attrs.push(String(p.level).toUpperCase());
+        if (p.level) attrs.push('level=' + String(p.level).toUpperCase());
         break;
       case 'text':
       case 'paragraph':
@@ -113,38 +129,39 @@
         primary = clean(p.content);
         break;
       case 'divider':
-        if (clean(p.label)) attrs.push('说明：' + clean(p.label));
+        push('label', p.label);
         break;
       case 'image':
-        if (clean(p.alt)) attrs.push('替代文本：' + clean(p.alt));
+        push('alt', p.alt);
         break;
       case 'icon':
-        attrs.push('图标：' + (ICON_LABELS[p.iconName] || clean(p.iconName) || '未指定'));
-        if (clean(p.label)) attrs.push('说明：' + clean(p.label));
+        push('icon', p.iconName);
+        push('label', p.label);
         break;
       case 'avatar':
         primary = clean(p.name);
-        if (clean(p.role)) attrs.push('身份：' + clean(p.role));
+        push('role', p.role);
         break;
       case 'code':
         primary = clean(p.content);
-        if (clean(p.language)) attrs.push('语言：' + clean(p.language));
+        push('language', p.language);
         break;
-      case 'input': {
-        if (clean(p.label)) attrs.push('标签：' + clean(p.label));
-        if (clean(p.placeholder)) attrs.push('占位：' + clean(p.placeholder));
-        if (p.inputType && p.inputType !== 'text') attrs.push('类型：' + (INPUT_TYPE_LABELS[p.inputType] || p.inputType));
+      case 'input':
+        push('label', p.label);
+        push('placeholder', p.placeholder);
+        if (p.inputType && p.inputType !== 'text') {
+          attrs.push('type=' + (INPUT_TYPE_LABELS[p.inputType] || p.inputType));
+        }
         break;
-      }
       case 'textarea':
-        if (clean(p.label)) attrs.push('标签：' + clean(p.label));
-        if (clean(p.placeholder)) attrs.push('占位：' + clean(p.placeholder));
+        push('label', p.label);
+        push('placeholder', p.placeholder);
         break;
       case 'select': {
-        if (clean(p.label)) attrs.push('标签：' + clean(p.label));
-        if (clean(p.placeholder)) attrs.push('占位：' + clean(p.placeholder));
+        push('label', p.label);
+        push('placeholder', p.placeholder);
         const options = listFrom(p.options);
-        if (options.length) attrs.push('选项：' + options.join(' / '));
+        if (options.length) attrs.push('options=' + options.join(' / '));
         break;
       }
       case 'checkbox':
@@ -152,73 +169,74 @@
         primary = clean(p.label);
         break;
       case 'radio': {
-        if (clean(p.label)) attrs.push('分组：' + clean(p.label));
+        push('label', p.label);
         const options = listFrom(p.options);
-        if (options.length) attrs.push('选项：' + options.join(' / '));
+        if (options.length) attrs.push('options=' + options.join(' / '));
         break;
       }
       case 'slider':
-        if (clean(p.label)) attrs.push('标签：' + clean(p.label));
-        if (p.value !== '' && p.value != null) attrs.push('值：' + p.value);
+        push('label', p.label);
+        if (p.value !== '' && p.value != null) attrs.push('value=' + p.value);
         break;
       case 'date':
-        if (clean(p.label)) attrs.push('标签：' + clean(p.label));
-        if (clean(p.placeholder)) attrs.push('占位：' + clean(p.placeholder));
+        push('label', p.label);
+        push('placeholder', p.placeholder);
         break;
       case 'upload':
-        if (clean(p.label)) attrs.push('标签：' + clean(p.label));
-        if (clean(p.hint)) attrs.push('说明：' + clean(p.hint));
+        push('label', p.label);
+        push('hint', p.hint);
         break;
       case 'search':
-        if (clean(p.placeholder)) attrs.push('占位：' + clean(p.placeholder));
+        push('placeholder', p.placeholder);
         break;
       case 'table': {
         const columns = listFrom(p.columns);
-        if (columns.length) attrs.push('列：' + columns.join(' / '));
-        if (p.rows) attrs.push('行数：' + p.rows);
+        if (columns.length) attrs.push('columns=' + columns.join(' / '));
+        if (p.rows) attrs.push('rows=' + p.rows);
         break;
       }
       case 'listitem':
         primary = clean(p.title);
-        if (clean(p.subtitle)) attrs.push('说明：' + clean(p.subtitle));
-        if (clean(p.trailing)) attrs.push('右侧：' + clean(p.trailing));
+        push('subtitle', p.subtitle);
+        push('trailing', p.trailing);
         break;
       case 'tabs': {
         const items = listFrom(p.items);
-        if (items.length) attrs.push('标签：' + items.join(' / '));
+        if (items.length) attrs.push('tabs=' + items.join(' / '));
         break;
       }
       case 'breadcrumb': {
         const items = listFrom(p.items);
-        if (items.length) attrs.push('路径：' + items.join(' / '));
+        if (items.length) attrs.push('path=' + items.join(' / '));
         break;
       }
       case 'pagination':
-        attrs.push('页数：' + (p.pages || 1), '当前：' + (p.current || 1));
+        attrs.push('pages=' + (p.pages || 1));
+        attrs.push('current=' + (p.current || 1));
         break;
       case 'stat': {
         primary = [clean(p.label), clean(p.value)].filter(Boolean).join(' ');
-        if (clean(p.trend)) attrs.push('趋势：' + clean(p.trend));
+        push('trend', p.trend);
         break;
       }
       case 'progress': {
         primary = clean(p.label);
-        attrs.push('进度：' + (p.percent != null ? p.percent : 0) + '%');
+        attrs.push('percent=' + (p.percent != null ? p.percent : 0));
         break;
       }
       case 'chart':
         primary = clean(p.title);
-        attrs.push('类型：' + (CHART_TYPE_LABELS[p.chartType] || '柱状图'));
+        attrs.push('type=' + (p.chartType || 'bar'));
         break;
       case 'steps': {
         const items = listFrom(p.items);
-        if (items.length) attrs.push('步骤：' + items.join(' / '));
-        if (p.current) attrs.push('当前：第 ' + p.current + ' 步');
+        if (items.length) attrs.push('steps=' + items.join(' / '));
+        if (p.current) attrs.push('current=' + p.current);
         break;
       }
       case 'accordion':
         primary = clean(p.title);
-        if (clean(p.content)) attrs.push('展开内容：' + clean(p.content));
+        push('content', p.content);
         break;
       case 'dialog':
       case 'drawer':
@@ -229,16 +247,16 @@
         break;
       case 'empty':
         primary = clean(p.title);
-        if (clean(p.hint)) attrs.push(clean(p.hint));
+        push('hint', p.hint);
         break;
       case 'loading':
         primary = clean(p.text);
         break;
       case 'skeleton':
-        if (p.rows) attrs.push(p.rows + ' 行');
+        if (p.rows) attrs.push('rows=' + p.rows);
         break;
       case 'grid':
-        if (p.columns) attrs.push(p.columns + ' 列');
+        if (p.columns) attrs.push('cols=' + p.columns);
         break;
       default:
         break;
@@ -248,63 +266,48 @@
 
   function nodeLine(project, node, depth) {
     const indent = '  '.repeat(depth);
-    let type = typeLabel(node);
-    let label = '';
-    let description = clean(node.description);
-
     if (node.type === 'instance') {
       const tplName = instanceTemplateName(project, node);
       const instanceName = clean(node.name);
-      let line = `${indent}- ⟪${tplName}⟫`;
-      if (instanceName && instanceName !== tplName) line += `「${instanceName}」`;
-      if (description) line += ` — ${description}`;
+      let line = `${indent}- [[${tplName}]]`;
+      if (instanceName && instanceName !== tplName) line += ` "${instanceName}"`;
+      if (clean(node.description)) line += ` — ${clean(node.description)}`;
       return line;
     }
 
-    if (node.type === 'frame') {
-      type = (node.props && node.props.direction === 'row') ? '横向容器' : '容器';
-    }
+    const type = enType(node);
     const name = clean(node.name);
-    if (name && name !== type && name !== TYPE_LABELS[node.type]) {
-      label = `「${name}」`;
-    }
+    const label = (name && name !== type && name !== TYPE_LABELS[node.type]) ? ` "${name}"` : '';
     const { primary, attrs } = primaryAndAttrs(node);
     let line = `${indent}- ${type}${label}`;
-    if (primary) line += `：${primary}`;
-    if (attrs.length) line += `（${attrs.join('；')}）`;
-    if (description) line += ` — ${description}`;
+    if (primary) line += `: ${primary}`;
+    if (attrs.length) line += ` [${attrs.join('; ')}]`;
+    if (clean(node.description)) line += ` — ${clean(node.description)}`;
     return line;
   }
 
-  function renderNode(project, node, depth, lines, options = {}) {
+  function renderNode(project, node, depth, lines) {
     if (!node) return;
-    if (node.type !== 'page' || !options.skipPageRoot) {
-      lines.push(nodeLine(project, node, depth));
-    }
-    const childDepth = (node.type === 'page' && options.skipPageRoot) ? depth : depth + 1;
-    const children = node.children || [];
-    if (!children.length && node.type === 'page') {
-      lines.push(`${'  '.repeat(childDepth)}- （空页面）`);
-      return;
-    }
-    children.forEach((child) => renderNode(project, child, childDepth, lines, options));
+    lines.push(nodeLine(project, node, depth));
+    (node.children || []).forEach((child) => renderNode(project, child, depth + 1, lines));
   }
 
   function buildTemplateSection(project, usedTemplates) {
     if (!usedTemplates.length) return [];
-    const lines = [];
-    lines.push('## 复用模板（被引用时只定义一次）');
+    const lines = ['## Reusable Components', ''];
     usedTemplates.forEach((tpl) => {
-      lines.push(`### ⟪${clean(tpl.name) || '未命名模板'}⟫`);
-      if (clean(tpl.description)) lines.push(`说明：${clean(tpl.description)}`);
+      const desc = clean(tpl.description);
+      lines.push(`### [[${clean(tpl.name) || 'Untitled Component'}]]${desc ? ` — ${desc}` : ''}`);
       const root = tpl.root || {};
-      // Root type is the template itself; start children at depth 0 without a duplicate title.
       if (root.type === 'instance') {
-        lines.push(`- ⟪${instanceTemplateName(project, root)}⟫`);
+        lines.push(`- [[${instanceTemplateName(project, root)}]]`);
       } else {
-        const { attrs } = primaryAndAttrs(root);
-        let rootLine = `- ${typeLabel(root)}`;
-        if (attrs.length) rootLine += `（${attrs.join('；')}）`;
+        const { primary, attrs } = primaryAndAttrs(root);
+        let rootLine = `- ${enType(root)}`;
+        if (clean(root.name)) rootLine += ` "${clean(root.name)}"`;
+        if (primary) rootLine += `: ${primary}`;
+        if (attrs.length) rootLine += ` [${attrs.join('; ')}]`;
+        if (clean(root.description)) rootLine += ` — ${clean(root.description)}`;
         lines.push(rootLine);
         (root.children || []).forEach((child) => renderNode(project, child, 1, lines));
       }
@@ -316,34 +319,21 @@
 
   function buildPrompt(project) {
     if (!project) return '';
-    const name = clean(project.name) || '未命名项目';
-    const lines = [];
+    const name = clean(project.name) || 'Untitled Project';
+    const lines = [`# ${name}`];
+    if (clean(project.description)) lines.push('', `Project description: ${clean(project.description)}`);
+    lines.push('', '## Pages', '');
+
     const usedTemplates = collectUsedTemplates(project);
-
-    lines.push(`# ${name} · UI 结构`);
-    lines.push('');
-    lines.push('实现以下静态 UI 框架，只还原结构、文案与交互意图，不做视觉设计。');
-    if (clean(project.description)) lines.push(`项目说明：${clean(project.description)}`);
-    if (usedTemplates.length) {
-      lines.push('图例：⟪名称⟫ = 复用模板实例；每个模板只需实现一次，定义见末尾。');
-    }
-    lines.push('');
-    lines.push('## 页面');
-
     (project.screens || []).forEach((screen) => {
       const path = clean(screen.path);
-      lines.push(`### ${clean(screen.name) || '未命名页面'}${path ? ` \`${path}\`` : ''}`);
       const pageDesc = clean(screen.description);
-      if (pageDesc) lines.push(`页面说明：${pageDesc}`);
-      const pageNode = screen.root || {};
-      const { attrs } = primaryAndAttrs(pageNode);
-      let rootLine = '- 页面';
-      if (!clean(screen.name) || clean(screen.name) !== '首页') rootLine += `「${clean(screen.name) || ''}」`;
-      if (attrs.length) rootLine += `（${attrs.join('；')}）`;
-      lines.push(rootLine);
-      const children = pageNode.children || [];
+      lines.push(`### ${clean(screen.name) || 'Untitled Page'}${path ? ` \`${path}\`` : ''}`);
+      const attrs = screen.layoutMode === 'absolute' ? ' [absolute]' : '';
+      lines.push(`- Page${attrs}${pageDesc ? ` — ${pageDesc}` : ''}`);
+      const children = (screen.root && screen.root.children) || [];
       if (!children.length) {
-        lines.push('  - （空）');
+        lines.push('  - (empty)');
       } else {
         children.forEach((child) => renderNode(project, child, 1, lines));
       }

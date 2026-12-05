@@ -579,12 +579,13 @@
     ];
   }
 
-  function createScreen(name, path) {
+  function createScreen(name, path, layoutMode) {
     const screen = {
       id: uid('screen'),
       name: name || '首页',
       path: path || '/',
       description: '',
+      layoutMode: layoutMode === 'absolute' ? 'absolute' : 'flow',
       root: createNode('page', { props: { direction: 'column', gap: 16, padding: 26, columns: 1 } })
     };
     return screen;

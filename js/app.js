@@ -36,6 +36,7 @@
     editDraft: null,
     drag: null,
     drop: null,
+    absoluteDrag: null,
     modal: null,
     initialized: false
   };
@@ -126,6 +127,90 @@
 
   function getScreen() {
     return state.project.screens.find((s) => s.id === state.activeDoc.id) || state.project.screens[0] || null;
+  }
+
+  function viewportWidth() {
+    return (VIEWPORTS[state.viewport] || VIEWPORTS.desktop).width;
+  }
+
+  function defaultAbsoluteRect(index, width) {
+    const w = Math.min(380, Math.max(220, width - 64));
+    return {
+      x: 32 + (index % 3) * 18,
+      y: 32 + index * 160,
+      w
+    };
+  }
+
+  function nextAbsolutePosition(parent) {
+    const width = viewportWidth();
+    let y = 32;
+    (parent.children || []).forEach((child) => {
+      const props = child.props || {};
+      const currentY = Number.isFinite(Number(props.y)) ? Number(props.y) : null;
+      const el = getNodeElement(child.id);
+      let height = 110;
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        height = rect.height / (state.zoom || 1);
+      }
+      if (currentY != null) y = Math.max(y, currentY + height + 16);
+    });
+    return {
+      x: 32,
+      y: Math.round(y),
+      w: Math.min(380, Math.max(220, width - 64))
+    };
+  }
+
+  function getAbsoluteRect(node, index, width) {
+    const p = node.props || {};
+    const fallback = defaultAbsoluteRect(index, width);
+    return {
+      x: Number.isFinite(Number(p.x)) ? Number(p.x) : fallback.x,
+      y: Number.isFinite(Number(p.y)) ? Number(p.y) : fallback.y,
+      w: Number.isFinite(Number(p.w)) && Number(p.w) > 0 ? Number(p.w) : fallback.w
+    };
+  }
+
+  function ensureAbsolutePositions(screen) {
+    if (!screen || screen.layoutMode !== 'absolute') return;
+    let cursorY = 32;
+    (screen.root.children || []).forEach((child, index) => {
+      const fallback = defaultAbsoluteRect(index, viewportWidth());
+      child.props = child.props || {};
+      const hasX = Number.isFinite(Number(child.props.x));
+      const hasY = Number.isFinite(Number(child.props.y));
+      if (!hasX) child.props.x = fallback.x;
+      if (!hasY) child.props.y = cursorY;
+      if (!Number.isFinite(Number(child.props.w)) || Number(child.props.w) <= 0) child.props.w = fallback.w;
+      const el = getNodeElement(child.id);
+      let height = 110;
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        height = rect.height / (state.zoom || 1);
+      }
+      cursorY = Math.max(cursorY, Number(child.props.y) + height + 16);
+    });
+  }
+
+  function prepareAbsoluteChild(node, parent) {
+    const screen = getScreen();
+    const root = getActiveRoot();
+    if (!screen || screen.layoutMode !== 'absolute' || !root || parent.id !== root.id) return;
+    const rect = nextAbsolutePosition(parent);
+    node.props = node.props || {};
+    node.props.x = rect.x;
+    node.props.y = rect.y;
+    node.props.w = rect.w;
+  }
+
+  function isAbsoluteChild(node) {
+    const screen = getScreen();
+    const root = getActiveRoot();
+    if (state.activeDoc.kind !== 'screen' || !screen || screen.layoutMode !== 'absolute' || !root) return false;
+    const loc = findNode(root, node && node.id);
+    return !!(loc && loc.parent && loc.parent.id === root.id);
   }
 
   function getTemplateName(templateId) {
@@ -414,6 +499,7 @@
         <button class="doc-tab ${active ? 'active' : ''}" data-doc-kind="screen" data-doc-id="${escapeAttr(screen.id)}" title="${escapeAttr(screen.name + ' · ' + (screen.path || '/'))}">
           ${symbolId('page')}
           <span class="tab-name">${escapeHtml(screen.name)}</span>
+          ${screen.layoutMode === 'absolute' ? '<span class="tab-type">ABS</span>' : ''}
         </button>`;
     });
     if (state.activeDoc.kind === 'template') {
@@ -739,6 +825,7 @@
     const interactive = !!options.interactive;
     const staticMode = !!options.staticMode;
     const isRoot = !!options.isRoot;
+    const absoluteChild = !!options.absoluteChild;
     const def = typeDef(node);
     const isContainer = isContainerNode(node);
     const isInstance = node.type === 'instance';
@@ -758,7 +845,14 @@
     if (node.type === 'page') classes.push('wf-page-root');
     if (selected) classes.push('selected');
     if (staticMode) classes.push('wf-static-node');
+    if (absoluteChild) classes.push('wf-absolute-child');
     if (!staticMode && node.name && clean(node.name) === '顶部栏') classes.push('wf-has-name');
+
+    let wrapperStyle = '';
+    if (absoluteChild) {
+      const rect = getAbsoluteRect(node, options.absoluteIndex || 0, options.pageWidth || viewportWidth());
+      wrapperStyle = ` style="position:absolute;left:${rect.x}px;top:${rect.y}px;width:${rect.w}px;"`;
+    }
 
     let inner = '';
     if (isInstance) inner = renderInstance(node, interactive, staticMode);
@@ -768,12 +862,12 @@
     else inner = renderLeaf(node);
 
     const chrome = interactive
-      ? `${nodeLabelMarkup(node)}${descDotMarkup(node)}`
+      ? `${nodeLabelMarkup(node)}${descDotMarkup(node)}${absoluteChild ? `<span class="abs-move-handle" data-abs-handle title="拖动定位">${symbolId('grip')}</span>` : ''}`
       : '';
     const dataAttrs = interactive
-      ? ` data-node-id="${escapeAttr(node.id)}" data-node-type="${escapeAttr(node.type)}" draggable="${isRoot ? 'false' : 'true'}"`
+      ? ` data-node-id="${escapeAttr(node.id)}" data-node-type="${escapeAttr(node.type)}" draggable="${(isRoot || absoluteChild) ? 'false' : 'true'}"`
       : '';
-    return `<div class="${classes.join(' ')}"${dataAttrs}>${inner}${chrome}</div>`;
+    return `<div class="${classes.join(' ')}"${wrapperStyle}${dataAttrs}>${inner}${chrome}</div>`;
   }
 
   function emptyCanvasMarkup() {
@@ -807,6 +901,29 @@
       </div>`;
   }
 
+  function pageInnerMarkup(screen, options = {}) {
+    const root = screen.root;
+    const interactive = !!options.interactive;
+    const staticMode = !interactive;
+    const width = options.width || viewportWidth();
+    const showEmpty = !!options.showEmpty && interactive;
+    const children = root.children || [];
+    if (screen.layoutMode === 'absolute') {
+      const nodes = children.map((child, index) => renderNodeMarkup(child, {
+        interactive,
+        staticMode,
+        absoluteChild: true,
+        absoluteIndex: index,
+        pageWidth: width
+      })).join('');
+      return `<div class="wf-page-inner absolute-layout" style="position:relative;display:block;padding:0;min-height:760px;">${showEmpty && !children.length ? emptyCanvasMarkup() : ''}${nodes}</div>`;
+    }
+    const nodes = children.length
+      ? children.map((child) => renderNodeMarkup(child, { interactive, staticMode })).join('')
+      : (showEmpty ? emptyCanvasMarkup() : '');
+    return `<div class="wf-page-inner" style="${layoutStyle(root)}">${nodes}</div>`;
+  }
+
   function renderCanvas() {
     const page = $('#canvasPage');
     const root = getActiveRoot();
@@ -818,11 +935,8 @@
 
     let markup;
     if (state.activeDoc.kind === 'screen') {
-      const hasChildren = (root.children || []).length > 0;
-      const inner = hasChildren
-        ? childrenMarkup(root, true, false)
-        : emptyCanvasMarkup();
-      markup = `<div class="wf-node wf-page-root" data-node-id="${escapeAttr(root.id)}" data-node-type="page" draggable="false"><div class="wf-page-inner" style="${layoutStyle(root)}">${inner}</div></div>`;
+      const screen = getScreen();
+      markup = `<div class="wf-node wf-page-root" data-node-id="${escapeAttr(root.id)}" data-node-type="page" draggable="false">${pageInnerMarkup(screen, { interactive: true, width: viewport.width, showEmpty: true })}</div>`;
     } else {
       markup = renderNodeMarkup(root, { interactive: true, staticMode: false, isRoot: true });
     }
@@ -1026,6 +1140,7 @@
 
   function renderPageSettings(screen, root) {
     const desc = String(screen.description || '');
+    const absolute = screen.layoutMode === 'absolute';
     return `
       <div class="selection-head">
         <div class="selection-type-row">
@@ -1053,8 +1168,16 @@
             <span class="char-count" id="pageDescCount">${desc.length}/300</span>
           </div>
         </div>
+        <div class="field">
+          <label>页面布局 <span class="label-hint">结构方式</span></label>
+          <div class="segmented-field">
+            <button class="${!absolute ? 'active' : ''}" data-action="set-page-layout" data-value="flow">${symbolId('column')}流式布局</button>
+            <button class="${absolute ? 'active' : ''}" data-action="set-page-layout" data-value="absolute">${symbolId('layers')}绝对定位</button>
+          </div>
+          <p class="field-help">${symbolId('note')}${absolute ? '直接子元素可在画布上自由拖动。' : '元素按页面顺序自动排列。'}</p>
+        </div>
       </section>
-      ${layoutSection(root)}
+      ${absolute ? '' : layoutSection(root)}
       ${inspectorSection('页面操作', `
         <div class="action-grid">
           <button class="action-tile" data-action="add-page">${symbolId('plus')}新建页面</button>
@@ -1127,6 +1250,21 @@
     return renderNodeSettings(node);
   }
 
+  function absolutePositionSection(node) {
+    if (!isAbsoluteChild(node)) return '';
+    const rect = getAbsoluteRect(node, 0, viewportWidth());
+    return inspectorSection('位置与尺寸', `
+      <div class="field-row">
+        <div class="field"><label>X</label><input class="field-control" data-edit="absolute:x" type="number" min="0" value="${Math.round(rect.x)}"></div>
+        <div class="field"><label>Y</label><input class="field-control" data-edit="absolute:y" type="number" min="0" value="${Math.round(rect.y)}"></div>
+      </div>
+      <div class="field" style="margin-top:9px">
+        <label>宽度</label>
+        <input class="field-control" data-edit="absolute:w" type="number" min="80" value="${Math.round(rect.w)}">
+      </div>
+      <p class="field-help">${symbolId('grip')}也可以直接拖动元素左上角的手柄自由定位。</p>`, 'layers', '绝对定位');
+  }
+
   function renderNodeSettings(node) {
     const def = typeDef(node);
     const location = getSelectedLocation();
@@ -1137,6 +1275,7 @@
       if (fields) content += inspectorSection('内容与属性', fields, 'note');
     }
     content += inspectorSection('描述', descriptionField(node.description), 'note');
+    content += absolutePositionSection(node);
     if (!isInstance) content += layoutSection(node);
     if (isInstance) {
       const tpl = state.project.templates.find((t) => t.id === (node.props || {}).templateId);
@@ -1269,6 +1408,7 @@
     }
     finalizeEditDraft();
     recordHistory();
+    prepareAbsoluteChild(node, parent);
     parent.children = parent.children || [];
     const at = clamp(index == null ? parent.children.length : index, 0, parent.children.length);
     parent.children.splice(at, 0, node);
@@ -1352,6 +1492,10 @@
     if (!loc || !root || loc.node.id === root.id) return;
     const copy = C.cloneNode(loc.node, true);
     copy.name = loc.node.name ? loc.node.name + ' 副本' : '';
+    if (isAbsoluteChild(loc.node) && Number.isFinite(Number(copy.props.x)) && Number.isFinite(Number(copy.props.y))) {
+      copy.props.x = Number(copy.props.x) + 24;
+      copy.props.y = Number(copy.props.y) + 24;
+    }
     insertNodeAt(loc.parent, loc.index + 1, copy);
   }
 
@@ -1417,12 +1561,14 @@
      Pages & templates
      ------------------------------------------------------------ */
   function addPage() {
+    openNewPageModal();
+  }
+
+  function createPageWithOptions(name, path, layoutMode) {
     finalizeEditDraft();
     recordHistory();
-    const number = state.project.screens.length + 1;
-    const name = uniqueScreenName(`页面 ${number}`);
-    const path = uniquePath(`/page-${number}`);
-    const screen = C.createScreen(name, path);
+    const screen = C.createScreen(uniqueScreenName(name), uniquePath(path || '/page'), layoutMode);
+    ensureAbsolutePositions(screen);
     state.project.screens.push(screen);
     state.activeDoc = { kind: 'screen', id: screen.id };
     state.lastScreenId = screen.id;
@@ -1430,7 +1576,19 @@
     state.inspectorTab = 'settings';
     markDirty();
     renderAll();
-    toast(`已新建页面「${name}」`);
+    closeModal();
+    toast(`已新建${layoutMode === 'absolute' ? '绝对定位' : '流式布局'}页面「${screen.name}」`);
+  }
+
+  function setPageLayoutMode(mode) {
+    const screen = getScreen();
+    if (!screen) return;
+    const next = mode === 'absolute' ? 'absolute' : 'flow';
+    if (screen.layoutMode === next) return;
+    mutateAndRender(() => {
+      screen.layoutMode = next;
+      if (next === 'absolute') ensureAbsolutePositions(screen);
+    });
   }
 
   function duplicatePage() {
@@ -1443,6 +1601,7 @@
       name: uniqueScreenName(screen.name + ' 副本'),
       path: uniquePath((screen.path || '/') + '-copy'),
       description: screen.description || '',
+      layoutMode: screen.layoutMode === 'absolute' ? 'absolute' : 'flow',
       root: C.cloneNode(screen.root, true)
     };
     const index = state.project.screens.indexOf(screen);
@@ -1744,6 +1903,14 @@
         }
         renderCanvas();
       }
+    } else if (key.startsWith('absolute:')) {
+      if (node && isAbsoluteChild(node)) {
+        const prop = key.slice(9);
+        node.props = node.props || {};
+        const min = prop === 'w' ? 80 : 0;
+        node.props[prop] = Math.max(min, toNumber(value, 0));
+        renderCanvas();
+      }
     } else if (key === 'screen-name') {
       if (doc && state.activeDoc.kind === 'screen') {
         doc.name = value;
@@ -1953,6 +2120,7 @@
         endDragCleanup();
         return;
       }
+      prepareAbsoluteChild(node, destination.parent);
       destination.parent.children.splice(clamp(destination.index, 0, destination.parent.children.length), 0, node);
       state.selectedId = node.id;
     } else if (drag.kind === 'new-template') {
@@ -1972,6 +2140,7 @@
         props: { templateId: drag.templateId },
         children: []
       };
+      prepareAbsoluteChild(instance, destination.parent);
       destination.parent.children.splice(clamp(destination.index, 0, destination.parent.children.length), 0, instance);
       state.selectedId = instance.id;
       if (tpl) setTimeout(() => toast(`已插入模板「${tpl.name}」`), 40);
@@ -2007,6 +2176,82 @@
     const ghost = $('#dragGhost');
     if (ghost) ghost.hidden = true;
     state.drag = null;
+  }
+
+  /* ------------------------------------------------------------
+     Absolute-positioned page dragging
+     ------------------------------------------------------------ */
+  function startAbsoluteDrag(event, handle) {
+    const screen = getScreen();
+    if (!screen || screen.layoutMode !== 'absolute') return;
+    const nodeEl = handle.closest('.wf-node[data-node-id]');
+    if (!nodeEl) return;
+    const loc = getSelectedLocationById(nodeEl.dataset.nodeId);
+    if (!loc || !loc.parent || loc.parent.id !== getActiveRoot().id) return;
+    finalizeEditDraft();
+    event.preventDefault();
+    event.stopPropagation();
+    const node = loc.node;
+    const x0 = Number(node.props.x) || 0;
+    const y0 = Number(node.props.y) || 0;
+    state.absoluteDrag = {
+      node,
+      nodeEl,
+      startX: event.clientX,
+      startY: event.clientY,
+      x0,
+      y0,
+      x: x0,
+      y: y0,
+      moved: false,
+      snapshot: snapshot(),
+      parent: nodeEl.parentElement
+    };
+    document.body.classList.add('is-moving-absolute');
+    if (handle.setPointerCapture) {
+      try { handle.setPointerCapture(event.pointerId); } catch (err) { /* noop */ }
+    }
+  }
+
+  function getSelectedLocationById(id) {
+    const root = getActiveRoot();
+    return root ? findNode(root, id) : null;
+  }
+
+  function onAbsolutePointerMove(event) {
+    const drag = state.absoluteDrag;
+    if (!drag) return;
+    event.preventDefault();
+    const dx = (event.clientX - drag.startX) / (state.zoom || 1);
+    const dy = (event.clientY - drag.startY) / (state.zoom || 1);
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) drag.moved = true;
+    if (!drag.moved) return;
+    const parent = drag.parent;
+    const maxX = Math.max(0, parent.clientWidth - drag.nodeEl.offsetWidth - 2);
+    const maxY = Math.max(0, parent.clientHeight - 38);
+    drag.x = Math.round(clamp(drag.x0 + dx, 0, maxX));
+    drag.y = Math.round(clamp(drag.y0 + dy, 0, maxY));
+    drag.nodeEl.style.left = drag.x + 'px';
+    drag.nodeEl.style.top = drag.y + 'px';
+  }
+
+  function onAbsolutePointerUp() {
+    const drag = state.absoluteDrag;
+    if (!drag) return;
+    state.absoluteDrag = null;
+    document.body.classList.remove('is-moving-absolute');
+    if (!drag.moved) {
+      selectNode(drag.node.id, { openSettings: true });
+      return;
+    }
+    drag.node.props.x = drag.x;
+    drag.node.props.y = drag.y;
+    state.history.push(drag.snapshot);
+    if (state.history.length > MAX_HISTORY) state.history.shift();
+    state.future = [];
+    updateHistoryButtons();
+    markDirty();
+    renderAll();
   }
 
   /* ------------------------------------------------------------
@@ -2166,6 +2411,250 @@
     return base || fallback;
   }
 
+  function downloadBlob(filename, blob) {
+    try {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1800);
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function collectAppCss() {
+    let css = '';
+    Array.from(document.styleSheets).forEach((sheet) => {
+      try {
+        Array.from(sheet.cssRules || []).forEach((rule) => { css += rule.cssText + '\n'; });
+      } catch (err) { /* cross-origin sheet: skip */ }
+    });
+    return css;
+  }
+
+  function pageScreenshotMarkup(screen, width) {
+    return pageInnerMarkup(screen, { interactive: false, width });
+  }
+
+  async function renderScreenToImage(screen, index, width) {
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;left:-100000px;top:0;z-index:-1;pointer-events:none;';
+    const page = document.createElement('div');
+    page.className = 'page-frame preview-mode';
+    page.style.width = width + 'px';
+    page.style.zoom = '1';
+    page.style.minHeight = '0';
+    page.style.border = '0';
+    page.style.boxShadow = 'none';
+    page.style.borderRadius = '0';
+    page.innerHTML = pageScreenshotMarkup(screen, width);
+    host.appendChild(page);
+    document.body.appendChild(host);
+    try {
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const height = Math.max(600, Math.ceil(page.scrollHeight));
+      const clone = page.cloneNode(true);
+      clone.style.zoom = '1';
+      clone.style.width = width + 'px';
+      clone.style.height = height + 'px';
+      clone.style.minHeight = height + 'px';
+      clone.style.border = '0';
+      clone.style.borderRadius = '0';
+      clone.style.boxShadow = 'none';
+      clone.style.overflow = 'hidden';
+      clone.classList.add('preview-mode');
+
+      const computedRoot = getComputedStyle(document.documentElement);
+      let rootVars = '';
+      for (let i = 0; i < computedRoot.length; i += 1) {
+        const prop = computedRoot[i];
+        if (prop.startsWith('--')) rootVars += `${prop}:${computedRoot.getPropertyValue(prop)};`;
+      }
+      const bodyStyle = getComputedStyle(document.body);
+      const css = collectAppCss();
+      const sprite = $('.svg-sprite');
+      const wrapperStyle = `${rootVars}width:${width}px;height:${height}px;overflow:hidden;background:#ffffff;font-family:${bodyStyle.fontFamily};font-size:${bodyStyle.fontSize};color:${bodyStyle.color};`;
+      const wrapper = `<div xmlns="http://www.w3.org/1999/xhtml" class="export-shot-root" style="${escapeAttr(wrapperStyle)}">${sprite ? sprite.outerHTML : ''}<style>${css}
+        .export-shot-root .page-frame{width:${width}px !important;border:0 !important;border-radius:0 !important;box-shadow:none !important;zoom:1 !important;}
+        .export-shot-root .wf-hover-label,.export-shot-root .wf-desc-dot,.export-shot-root .abs-move-handle,.export-shot-root .wf-empty-slot{display:none !important;}
+      </style>${clone.outerHTML}</div>`;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><foreignObject x="0" y="0" width="100%" height="100%">${wrapper}</foreignObject></svg>`;
+      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      try {
+        const img = new Image();
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
+          img.src = url;
+        });
+        const scale = 2;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.setTransform(scale, 0, 0, scale, 0, 0);
+        ctx.drawImage(img, 0, 0, width, height);
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        if (blob) {
+          return { data: new Uint8Array(await blob.arrayBuffer()), ext: 'png' };
+        }
+      } catch (err) {
+        // Fall through to the vector image fallback.
+      }
+      return { data: new TextEncoder().encode(svg), ext: 'svg' };
+    } catch (err) {
+      console.warn('Page screenshot failed:', err);
+      return { error: err && (err.message || String(err)) };
+    } finally {
+      host.remove();
+    }
+  }
+
+  const CRC_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      table[n] = c >>> 0;
+    }
+    return table;
+  })();
+
+  function crc32(bytes) {
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i += 1) {
+      crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function createZip(files) {
+    const encoder = new TextEncoder();
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+    const now = new Date();
+    const dosTime = ((now.getHours() & 0x1F) << 11) | ((now.getMinutes() & 0x3F) << 5) | (Math.floor(now.getSeconds() / 2) & 0x1F);
+    const dosDate = (((now.getFullYear() - 1980) & 0x7F) << 9) | (((now.getMonth() + 1) & 0x0F) << 5) | (now.getDate() & 0x1F);
+    files.forEach((file) => {
+      const nameBytes = encoder.encode(file.name);
+      const data = file.data instanceof Uint8Array ? file.data : encoder.encode(String(file.data));
+      const crc = crc32(data);
+      const local = new Uint8Array(30 + nameBytes.length);
+      const lv = new DataView(local.buffer);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0, true);
+      lv.setUint16(8, 0, true);
+      lv.setUint16(10, dosTime, true);
+      lv.setUint16(12, dosDate, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, data.length, true);
+      lv.setUint32(22, data.length, true);
+      lv.setUint16(26, nameBytes.length, true);
+      lv.setUint16(28, 0, true);
+      local.set(nameBytes, 30);
+      localParts.push(local, data);
+
+      const central = new Uint8Array(46 + nameBytes.length);
+      const cv = new DataView(central.buffer);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint16(12, dosTime, true);
+      cv.setUint16(14, dosDate, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, data.length, true);
+      cv.setUint32(24, data.length, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint16(30, 0, true);
+      cv.setUint16(32, 0, true);
+      cv.setUint16(34, 0, true);
+      cv.setUint16(36, 0, true);
+      cv.setUint32(38, 0, true);
+      cv.setUint32(42, offset, true);
+      central.set(nameBytes, 46);
+      centralParts.push(central);
+      offset += local.length + data.length;
+    });
+    const centralOffset = offset;
+    const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+    const end = new Uint8Array(22);
+    const ev = new DataView(end.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(4, 0, true);
+    ev.setUint16(6, 0, true);
+    ev.setUint16(8, files.length, true);
+    ev.setUint16(10, files.length, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, centralOffset, true);
+    ev.setUint16(20, 0, true);
+    return new Blob([...localParts, ...centralParts, end], { type: 'application/zip' });
+  }
+
+  function asciiSlug(name, fallback) {
+    const slug = String(name || '').normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .toLowerCase()
+      .slice(0, 32);
+    return slug || fallback;
+  }
+
+  async function exportPageArchive() {
+    toast('正在生成页面截图与结构包…', 'info');
+    try {
+      const prompt = P.buildPrompt(state.project);
+      const encoder = new TextEncoder();
+      const files = [];
+      files.push({ name: 'prompt.md', data: encoder.encode(prompt) });
+      files.push({ name: 'structure.json', data: encoder.encode(JSON.stringify(state.project, null, 2)) });
+      const manifest = {
+        project: clean(state.project.name),
+        prompt: 'prompt.md',
+        structure: 'structure.json',
+        viewportWidth: viewportWidth(),
+        pages: []
+      };
+      for (let i = 0; i < state.project.screens.length; i += 1) {
+        const screen = state.project.screens[i];
+        const image = await renderScreenToImage(screen, i, viewportWidth());
+        const ext = image ? image.ext : 'svg';
+        const base = `${String(i + 1).padStart(2, '0')}-${asciiSlug(screen.name, 'page')}`;
+        const filename = `pages/${base}.${ext}`;
+        if (image && image.data) {
+          files.push({ name: filename, data: image.data });
+        } else {
+          files.push({ name: `pages/${base}.txt`, data: encoder.encode(`Screenshot failed for ${screen.name}: ${image && image.error ? image.error : 'unknown error'}`) });
+        }
+        manifest.pages.push({
+          name: screen.name,
+          path: screen.path,
+          layout: screen.layoutMode === 'absolute' ? 'absolute' : 'flow',
+          screenshot: image && image.data ? filename : null
+        });
+      }
+      files.splice(1, 0, { name: 'manifest.json', data: encoder.encode(JSON.stringify(manifest, null, 2)) });
+      const zip = createZip(files);
+      const ok = downloadBlob(`${safeFilename(state.project.name, 'agentui')}-pages.zip`, zip);
+      if (ok) toast('页面截图与结构包已导出');
+      else toast('压缩包生成失败，请重试', 'error');
+    } catch (err) {
+      toast('压缩包导出失败：' + (err.message || '未知错误'), 'error');
+    }
+  }
+
   function openExportModal() {
     const analysis = P.analyzeProject(state.project);
     const prompt = analysis.prompt;
@@ -2192,7 +2681,7 @@
           <pre class="export-code">${escapeHtml(prompt)}</pre>
         </div>
         <div class="export-tips">${symbolId('spark')}复用模板仅在首次出现时定义一次；页面中相同结构以 ⟪模板名⟫ 引用，避免重复提示词。</div>`,
-      footer: `<span class="footer-note">${symbolId('check')}可直接粘贴给 AI 编码助手</span><div class="footer-spacer"></div><button class="btn btn-ghost" data-modal-close>关闭</button><button class="btn btn-ghost" data-download-prompt>${symbolId('download')}下载 .md</button><button class="btn btn-accent" data-copy-prompt>${symbolId('copy')}复制提示词</button>`,
+      footer: `<button class="btn btn-ghost" data-download-archive>${symbolId('folder')}页面压缩包</button><div class="footer-spacer"></div><button class="btn btn-ghost" data-modal-close>关闭</button><button class="btn btn-ghost" data-download-prompt>${symbolId('download')}下载 .md</button><button class="btn btn-accent" data-copy-prompt>${symbolId('copy')}复制提示词</button>`,
       onMount: (root) => {
         const copyButtons = $$('[data-copy-prompt]', root);
         const doCopy = async () => {
@@ -2216,6 +2705,21 @@
             if (ok) toast('提示词已下载');
           });
         }
+        const archiveBtn = root.querySelector('[data-download-archive]');
+        if (archiveBtn) {
+          archiveBtn.addEventListener('click', async () => {
+            if (archiveBtn.disabled) return;
+            archiveBtn.disabled = true;
+            const original = archiveBtn.innerHTML;
+            archiveBtn.innerHTML = `${symbolId('loading')}生成中…`;
+            try {
+              await exportPageArchive();
+            } finally {
+              archiveBtn.disabled = false;
+              archiveBtn.innerHTML = original;
+            }
+          });
+        }
       }
     });
   }
@@ -2231,10 +2735,10 @@
     const width = (VIEWPORTS[state.viewport] || VIEWPORTS.desktop).width;
     const children = root.children || [];
     const inner = children.length
-      ? children.map((child) => renderNodeMarkup(child, { interactive: false, staticMode: true })).join('')
+      ? pageInnerMarkup(doc, { interactive: false, width })
       : `<div class="preview-empty-page">${symbolId('page')}<span>空页面</span></div>`;
     return {
-      html: `<div class="preview-mode"><div class="wf-page-inner" style="${layoutStyle(root)}">${inner}</div></div>`,
+      html: `<div class="preview-mode">${inner}</div>`,
       width,
       title: `页面 · ${doc.name}`
     };
@@ -2300,6 +2804,69 @@
       subtitle: '结构设计优先，减少多余的点击。',
       body: html,
       footer: `<div class="footer-spacer"></div><button class="btn btn-ghost" data-modal-close>知道了</button>`
+    });
+  }
+
+  /* ------------------------------------------------------------
+     New page modal
+     ------------------------------------------------------------ */
+  function openNewPageModal() {
+    const number = state.project.screens.length + 1;
+    const defaultName = uniqueScreenName(`页面 ${number}`);
+    const defaultPath = uniquePath(`/page-${number}`);
+    let mode = 'flow';
+    openModal({
+      title: '新建页面',
+      eyebrow: 'NEW PAGE',
+      icon: 'page',
+      subtitle: '选择页面的结构方式。之后也可以在页面设置中切换。',
+      body: `
+        <div class="field-row" style="margin-bottom:14px">
+          <div class="modal-field" style="margin-bottom:0">
+            <label for="newPageName">页面名称</label>
+            <input id="newPageName" class="field-control" value="${escapeAttr(defaultName)}" maxlength="40" data-autofocus>
+          </div>
+          <div class="modal-field" style="margin-bottom:0">
+            <label for="newPagePath">页面路径</label>
+            <input id="newPagePath" class="field-control" value="${escapeAttr(defaultPath)}" maxlength="80" spellcheck="false">
+          </div>
+        </div>
+        <div class="modal-field">
+          <label>布局方式</label>
+          <div class="layout-mode-options">
+            <button class="layout-mode-card active" data-page-layout="flow">
+              <span class="lm-icon">${symbolId('column')}</span>
+              <span class="lm-copy"><strong>流式布局</strong><em>元素按顺序排列，自动适应内容高度，适合常规页面。</em></span>
+              <span class="lm-check">${symbolId('check')}</span>
+            </button>
+            <button class="layout-mode-card" data-page-layout="absolute">
+              <span class="lm-icon">${symbolId('layers')}</span>
+              <span class="lm-copy"><strong>绝对定位</strong><em>元素可在画布上自由拖动，适合自由排版和原型布局。</em></span>
+              <span class="lm-check">${symbolId('check')}</span>
+            </button>
+          </div>
+        </div>
+        <div class="modal-callout">${symbolId('note')}流式页面默认使用纵向堆叠；绝对定位页面通过元素左上角的拖动手柄自由移动。</div>`,
+      footer: `<button class="btn btn-ghost" data-modal-close>取消</button><div class="footer-spacer"></div><button class="btn btn-accent" data-create-page>${symbolId('plus')}创建页面</button>`,
+      onMount: (root) => {
+        root.querySelectorAll('[data-page-layout]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            mode = btn.dataset.pageLayout;
+            root.querySelectorAll('[data-page-layout]').forEach((el) => el.classList.toggle('active', el === btn));
+          });
+        });
+        const submit = () => {
+          const nameInput = root.querySelector('#newPageName');
+          const pathInput = root.querySelector('#newPagePath');
+          let path = clean(pathInput.value) || '/';
+          if (!path.startsWith('/')) path = '/' + path;
+          createPageWithOptions(clean(nameInput.value) || defaultName, path, mode);
+        };
+        root.querySelector('[data-create-page]').addEventListener('click', submit);
+        root.querySelectorAll('input').forEach((input) => input.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') submit();
+        }));
+      }
     });
   }
 
@@ -2452,6 +3019,7 @@
         name: String(screen.name || `页面 ${index + 1}`),
         path: String(screen.path || '/'),
         description: String(screen.description || ''),
+        layoutMode: screen.layoutMode === 'absolute' ? 'absolute' : 'flow',
         root
       });
     });
@@ -2599,6 +3167,7 @@
       menu.hidden = true;
       const action = btn.dataset.menu;
       if (action === 'import') $('#projectFileInput').click();
+      else if (action === 'export-archive') await exportPageArchive();
       else if (action === 'export-json') exportProjectJSON();
       else if (action === 'restore-templates') await restoreDefaultTemplates();
       else if (action === 'shortcuts') openShortcutsModal();
@@ -2714,6 +3283,12 @@
     page.addEventListener('dragleave', (event) => {
       if (!page.contains(event.relatedTarget)) clearDropMarkers();
     });
+    page.addEventListener('pointerdown', (event) => {
+      const handle = event.target.closest('[data-abs-handle]');
+      if (handle) startAbsoluteDrag(event, handle);
+    });
+    document.addEventListener('pointermove', onAbsolutePointerMove, { passive: false });
+    document.addEventListener('pointerup', onAbsolutePointerUp);
     document.addEventListener('dragend', endDragCleanup);
     document.addEventListener('drop', () => {
       if (state.drag) endDragCleanup();
@@ -2829,6 +3404,9 @@
         break;
       case 'add-page':
         addPage();
+        break;
+      case 'set-page-layout':
+        setPageLayoutMode(data.value);
         break;
       case 'duplicate-page':
         duplicatePage();
